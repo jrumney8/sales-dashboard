@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enterprise Sales Intelligence Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0B0F1A; }
+    #root { min-height: 100vh; }
+  </style>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+const TIERS = ["All Tiers", "Tier 1", "Tier 2", "Tier 3"];
+const DEAL_SIZES = ["All Sizes", "<$500K", "$500K–$2.5M", "$2.5M+"];
+const GEOS = ["NAM", "EMEA", "APAC", "LATAM"];
+const PRODUCTS = ["Email", "SMS", "Push", "Reviews", "CDP"];
+const SOURCES = ["Inbound", "Outbound", "Partner", "PLG"];
+const SEGMENTS = ["New Biz", "Cross-Sell"];
+
+// Mock data generators
+const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+const pct = (v) => `${v}%`;
+const fmt = (v) => {
+  if (v >= 1e6) return `$${(v / 1e6).toFixed(1)}M`;
+  if (v >= 1e3) return `$${(v / 1e3).toFixed(0)}K`;
+  return `$${v}`;
+};
+const fmtNum = (v) => v.toLocaleString();
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Pipeline coverage data
+const pipeCoverageData = GEOS.map((geo) => ({
+  geo,
+  q2: { target: rand(8, 18) * 1e6, pipe: rand(20, 70) * 1e6 },
+  q3: { target: rand(10, 20) * 1e6, pipe: rand(15, 55) * 1e6 },
+  q4: { target: rand(12, 22) * 1e6, pipe: rand(10, 40) * 1e6 },
+  q1Next: { target: rand(14, 24) * 1e6, pipe: rand(5, 30) * 1e6 },
+}));
+
+const productPipeData = GEOS.flatMap((geo) =>
+  PRODUCTS.map((product) => ({
+    geo,
+    product,
+    target: rand(2, 8) * 1e6,
+    pipe: rand(3, 30) * 1e6,
+    coverage: 0,
+  }))
+);
+productPipeData.forEach((d) => (d.coverage = +(d.pipe / d.target).toFixed(1)));
+
+// ADS trend data
+const adsTrend = MONTHS.slice(0, 6).map((m, i) => ({
+  month: m,
+  won: rand(180, 420) * 1000,
+  created: rand(200, 500) * 1000,
+  openQual: rand(300, 700) * 1000,
+}));
+
+// Deal size distribution
+const dealSizeDist = [
+  { bucket: "<$500K", won: rand(40, 80), created: rand(60, 120), openQual: rand(80, 160) },
+  { bucket: "$500K–$2.5M", won: rand(15, 35), created: rand(25, 55), openQual: rand(30, 70) },
+  { bucket: "$2.5M+", won: rand(3, 12), created: rand(8, 20), openQual: rand(10, 30) },
+];
+
+// RFP data
+const rfpData = [
+  { bucket: "$2.5M–$5M", invited: rand(8, 18), submitted: rand(5, 14), shortlisted: rand(2, 8), won: rand(1, 4) },
+  { bucket: "$5M–$10M", invited: rand(4, 10), submitted: rand(3, 7), shortlisted: rand(1, 4), won: rand(0, 2) },
+  { bucket: "$10M+", invited: rand(1, 5), submitted: rand(1, 3), shortlisted: rand(0, 2), won: rand(0, 1) },
+];
+
+// Push/pull data
+const pushPullData = MONTHS.slice(0, 6).map((m) => ({
+  month: m,
+  pushed: rand(5, 25),
+  pulled: rand(3, 15),
+  net: 0,
+}));
+pushPullData.forEach((d) => (d.net = d.pulled - d.pushed));
+
+// Stale pipe
+const stalePipe = GEOS.map((geo) => ({
+  geo,
+  total: rand(10, 40) * 1e6,
+  stale30: rand(2, 10) * 1e6,
+  stale60: rand(1, 5) * 1e6,
+  stale90: rand(0, 3) * 1e6,
+}));
+
+// Win/loss
+const winRateData = {
+  overall: rand(18, 32),
+  byGeo: GEOS.map((g) => ({ geo: g, rate: rand(15, 35) })),
+};
+const lossReasons = [
+  { reason: "Lost to Competitor", pct: rand(25, 40) },
+  { reason: "No Decision", pct: rand(20, 30) },
+  { reason: "Budget / Timing", pct: rand(10, 20) },
+  { reason: "Product Gap", pct: rand(5, 15) },
+  { reason: "Champion Left", pct: rand(3, 8) },
+];
+lossReasons.sort((a, b) => b.pct - a.pct);
+
+// Upgrades/Downgrades
+const upgradeData = [
+  { tier: "Tier 1", upgrades: rand(2, 8), downgrades: rand(0, 3), pilots: rand(3, 10) },
+  { tier: "Tier 2", upgrades: rand(5, 15), downgrades: rand(1, 5), pilots: rand(5, 15) },
+  { tier: "Tier 3", upgrades: rand(8, 25), downgrades: rand(2, 8), pilots: rand(8, 20) },
+];
+
+// Styles
+const colors = {
+  bg: "#0B0F1A",
+  surface: "#111827",
+  surfaceAlt: "#1A2235",
+  border: "#1E293B",
+  borderLight: "#334155",
+  text: "#E2E8F0",
+  textMuted: "#94A3B8",
+  textDim: "#64748B",
+  accent: "#6366F1",
+  accentGlow: "rgba(99,102,241,0.15)",
+  green: "#10B981",
+  greenBg: "rgba(16,185,129,0.1)",
+  red: "#EF4444",
+  redBg: "rgba(239,68,68,0.1)",
+  amber: "#F59E0B",
+  amberBg: "rgba(245,158,11,0.1)",
+  blue: "#3B82F6",
+  blueBg: "rgba(59,130,246,0.1)",
+  cyan: "#06B6D4",
+  purple: "#A78BFA",
+  pink: "#EC4899",
+};
+
+const font = "'DM Sans', 'Segoe UI', system-ui, sans-serif";
+const monoFont = "'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace";
+
+function Card({ title, subtitle, children, span = 1, accent = false, noPad = false }) {
+  return (
+    <div
+      style={{
+        gridColumn: `span ${span}`,
+        background: colors.surface,
+        border: `1px solid ${accent ? colors.accent : colors.border}`,
+        borderRadius: 12,
+        overflow: "hidden",
+        boxShadow: accent ? `0 0 20px ${colors.accentGlow}` : "0 1px 3px rgba(0,0,0,0.3)",
+      }}
+    >
+      {title && (
+        <div
+          style={{
+            padding: "14px 20px 10px",
+            borderBottom: `1px solid ${colors.border}`,
+            display: "flex",
+            alignItems: "baseline",
+            gap: 10,
+          }}
+        >
+          <span style={{ fontSize: 13, fontWeight: 600, color: colors.text, letterSpacing: "0.02em" }}>
+            {title}
+          </span>
+          {subtitle && (
+            <span style={{ fontSize: 11, color: colors.textDim, fontWeight: 400 }}>{subtitle}</span>
+          )}
+        </div>
+      )}
+      <div style={{ padding: noPad ? 0 : "16px 20px" }}>{children}</div>
+    </div>
+  );
+}
+
+function Metric({ label, value, delta, deltaLabel, prefix = "", small = false }) {
+  const isPos = delta > 0;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <span style={{ fontSize: 11, color: colors.textDim, textTransform: "uppercase", letterSpacing: "0.06em", fontWeight: 500 }}>
+        {label}
+      </span>
+      <span style={{ fontSize: small ? 20 : 28, fontWeight: 700, color: colors.text, fontFamily: monoFont, letterSpacing: "-0.02em" }}>
+        {prefix}{value}
+      </span>
+      {delta !== undefined && (
+        <span style={{ fontSize: 11, color: isPos ? colors.green : colors.red, fontWeight: 500, display: "flex", alignItems: "center", gap: 3 }}>
+          {isPos ? "▲" : "▼"} {Math.abs(delta)}%{deltaLabel ? ` ${deltaLabel}` : ""}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function MiniBar({ value, max, color = colors.accent, height = 6, showLabel = false }) {
+  const pctVal = Math.min((value / max) * 100, 100);
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
+      <div style={{ flex: 1, height, background: colors.surfaceAlt, borderRadius: height / 2, overflow: "hidden" }}>
+        <div style={{ width: `${pctVal}%`, height: "100%", background: color, borderRadius: height / 2, transition: "width 0.6s ease" }} />
+      </div>
+      {showLabel && <span style={{ fontSize: 11, color: colors.textMuted, fontFamily: monoFont, minWidth: 32 }}>{Math.round(pctVal)}%</span>}
+    </div>
+  );
+}
+
+function CoverageCell({ coverage, target = 3.5 }) {
+  const val = coverage.toFixed(1);
+  const isRisk = coverage < target;
+  return (
+    <span
+      style={{
+        fontFamily: monoFont,
+        fontSize: 13,
+        fontWeight: 600,
+        color: isRisk ? colors.red : colors.green,
+        background: isRisk ? colors.redBg : colors.greenBg,
+        padding: "3px 8px",
+        borderRadius: 4,
+        display: "inline-block",
+      }}
+    >
+      {val}x
+    </span>
+  );
+}
+
+function FilterPill({ label, active, onClick }) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        padding: "5px 14px",
+        borderRadius: 20,
+        border: `1px solid ${active ? colors.accent : colors.borderLight}`,
+        background: active ? colors.accent : "transparent",
+        color: active ? "#fff" : colors.textMuted,
+        fontSize: 12,
+        fontWeight: 500,
+        cursor: "pointer",
+        fontFamily: font,
+        transition: "all 0.2s",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+function TabBar({ tabs, active, onChange }) {
+  return (
+    <div style={{ display: "flex", gap: 0, borderBottom: `1px solid ${colors.border}`, marginBottom: 16 }}>
+      {tabs.map((t) => (
+        <button
+          key={t}
+          onClick={() => onChange(t)}
+          style={{
+            padding: "10px 20px",
+            background: "transparent",
+            border: "none",
+            borderBottom: `2px solid ${active === t ? colors.accent : "transparent"}`,
+            color: active === t ? colors.text : colors.textDim,
+            fontSize: 13,
+            fontWeight: 500,
+            cursor: "pointer",
+            fontFamily: font,
+            transition: "all 0.2s",
+          }}
+        >
+          {t}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SimpleTable({ columns, data, compact = false }) {
+  return (
+    <div style={{ overflowX: "auto" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: compact ? 12 : 13 }}>
+        <thead>
+          <tr>
+            {columns.map((col) => (
+              <th
+                key={col.key}
+                style={{
+                  textAlign: col.align || "left",
+                  padding: compact ? "6px 10px" : "8px 12px",
+                  color: colors.textDim,
+                  fontWeight: 500,
+                  fontSize: 11,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                  borderBottom: `1px solid ${colors.border}`,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {col.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((row, i) => (
+            <tr key={i} style={{ borderBottom: i < data.length - 1 ? `1px solid ${colors.border}` : "none" }}>
+              {columns.map((col) => (
+                <td
+                  key={col.key}
+                  style={{
+                    padding: compact ? "7px 10px" : "10px 12px",
+                    textAlign: col.align || "left",
+                    color: colors.text,
+                    fontFamily: col.mono ? monoFont : font,
+                    fontSize: compact ? 12 : 13,
+                    fontWeight: col.bold ? 600 : 400,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {col.render ? col.render(row[col.key], row) : row[col.key]}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Sparkline bar chart
+function BarSpark({ data, dataKey, color = colors.accent, height = 80, barWidth = 28 }) {
+  const max = Math.max(...data.map((d) => d[dataKey]));
+  const w = data.length * (barWidth + 6);
+  return (
+    <svg width={w} height={height + 20} style={{ display: "block" }}>
+      {data.map((d, i) => {
+        const h = (d[dataKey] / max) * height;
+        return (
+          <g key={i}>
+            <rect x={i * (barWidth + 6)} y={height - h} width={barWidth} height={h} rx={3} fill={color} opacity={0.85} />
+            <text x={i * (barWidth + 6) + barWidth / 2} y={height + 14} textAnchor="middle" fill={colors.textDim} fontSize={10} fontFamily={font}>
+              {d.month || d.label}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function StatusDot({ color }) {
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        width: 7,
+        height: 7,
+        borderRadius: "50%",
+        background: color,
+        marginRight: 6,
+        boxShadow: `0 0 4px ${color}`,
+      }}
+    />
+  );
+}
+
+const SECTIONS = ["ADS & Deal Size", "Pipeline Coverage", "Pipeline Hygiene", "Leading Indicators"];
+
+function Dashboard() {
+  const [tier, setTier] = useState("All Tiers");
+  const [dealSize, setDealSize] = useState("All Sizes");
+  const [section, setSection] = useState(SECTIONS[0]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    const link = document.createElement("link");
+    link.href = "https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap";
+    link.rel = "stylesheet";
+    document.head.appendChild(link);
+    setTimeout(() => setLoaded(true), 100);
+  }, []);
+
+  const totalWon = dealSizeDist.reduce((s, d) => s + d.won, 0);
+  const totalCreated = dealSizeDist.reduce((s, d) => s + d.created, 0);
+  const totalOpenQual = dealSizeDist.reduce((s, d) => s + d.openQual, 0);
+  const avgADS = adsTrend[adsTrend.length - 1].won;
+  const prevADS = adsTrend[adsTrend.length - 2].won;
+  const adsDelta = (((avgADS - prevADS) / prevADS) * 100).toFixed(1);
+
+  return (
+    <div
+      style={{
+        fontFamily: font,
+        background: colors.bg,
+        color: colors.text,
+        minHeight: "100vh",
+        padding: 0,
+        opacity: loaded ? 1 : 0,
+        transition: "opacity 0.4s ease",
+      }}
+    >
+      {/* Header */}
+      <div
+        style={{
+          background: `linear-gradient(135deg, ${colors.surface} 0%, ${colors.surfaceAlt} 100%)`,
+          borderBottom: `1px solid ${colors.border}`,
+          padding: "20px 28px 16px",
+          position: "sticky",
+          top: 0,
+          zIndex: 100,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ width: 8, height: 8, borderRadius: 2, background: colors.accent, transform: "rotate(45deg)" }} />
+              <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0, letterSpacing: "-0.01em" }}>
+                Enterprise Sales Intelligence
+              </h1>
+            </div>
+            <p style={{ fontSize: 12, color: colors.textDim, margin: "4px 0 0 18px" }}>
+              Leading Indicators & Performance · FY26 H1
+            </p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ fontSize: 11, color: colors.textDim }}>Last updated 2h ago</span>
+            <StatusDot color={colors.green} />
+          </div>
+        </div>
+
+        {/* Filters */}
+        <div style={{ display: "flex", gap: 24, alignItems: "center", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: 11, color: colors.textDim, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              Tier
+            </span>
+            {TIERS.map((t) => (
+              <FilterPill key={t} label={t} active={tier === t} onClick={() => setTier(t)} />
+            ))}
+          </div>
+          <div style={{ width: 1, height: 24, background: colors.borderLight }} />
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontSize: 11, color: colors.textDim, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              Deal Size
+            </span>
+            {DEAL_SIZES.map((d) => (
+              <FilterPill key={d} label={d} active={dealSize === d} onClick={() => setDealSize(d)} />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Navigation Tabs */}
+      <div style={{ padding: "0 28px" }}>
+        <TabBar tabs={SECTIONS} active={section} onChange={setSection} />
+      </div>
+
+      {/* Content */}
+      <div style={{ padding: "0 28px 40px" }}>
+        {/* ========== ADS & Deal Size ========== */}
+        {section === "ADS & Deal Size" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            {/* KPI Row */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16 }}>
+              <Card>
+                <Metric label="Avg Deal Size (Won)" value={fmt(avgADS)} delta={parseFloat(adsDelta)} deltaLabel="vs prev month" />
+              </Card>
+              <Card>
+                <Metric label="Opps Won" value={totalWon} delta={12} deltaLabel="QoQ" />
+              </Card>
+              <Card>
+                <Metric label="Opps Created" value={totalCreated} delta={8} deltaLabel="QoQ" />
+              </Card>
+              <Card>
+                <Metric label="Open Qual Pipeline" value={totalOpenQual} delta={-3} deltaLabel="vs plan" />
+              </Card>
+            </div>
+
+            {/* ADS Trend + Distribution */}
+            <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 16 }}>
+              <Card title="ADS TREND" subtitle="Won deals · 6-month">
+                <div style={{ display: "flex", gap: 32, alignItems: "flex-end" }}>
+                  <div>
+                    <BarSpark data={adsTrend} dataKey="won" color={colors.accent} height={100} barWidth={36} />
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 24 }}>
+                    <div>
+                      <div style={{ fontSize: 10, color: colors.textDim, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>Won ADS</div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <div style={{ width: 10, height: 3, background: colors.accent, borderRadius: 2 }} />
+                        <span style={{ fontSize: 12, color: colors.textMuted }}>Trending up</span>
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 10, color: colors.textDim, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>Target ADS</div>
+                      <span style={{ fontSize: 18, fontWeight: 700, fontFamily: monoFont, color: colors.text }}>$380K</span>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+
+              <Card title="DEAL SIZE DISTRIBUTION" subtitle="Opp counts by bucket">
+                <SimpleTable
+                  compact
+                  columns={[
+                    { key: "bucket", label: "Bucket", bold: true },
+                    { key: "won", label: "Won", align: "right", mono: true },
+                    { key: "created", label: "Created", align: "right", mono: true },
+                    { key: "openQual", label: "Open Qual", align: "right", mono: true },
+                  ]}
+                  data={dealSizeDist}
+                />
+                <div style={{ marginTop: 12 }}>
+                  {dealSizeDist.map((d, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                      <span style={{ fontSize: 11, color: colors.textDim, width: 90 }}>{d.bucket}</span>
+                      <MiniBar value={d.won} max={Math.max(...dealSizeDist.map((x) => x.created))} color={[colors.accent, colors.cyan, colors.purple][i]} showLabel />
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
+
+            {/* RFP Tracking */}
+            <Card title="RFP FUNNEL — LARGE DEALS" subtitle="Market perception & competitive positioning" accent>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24 }}>
+                <SimpleTable
+                  columns={[
+                    { key: "bucket", label: "Deal Size", bold: true },
+                    { key: "invited", label: "Invited", align: "right", mono: true },
+                    { key: "submitted", label: "Submitted", align: "right", mono: true },
+                    { key: "shortlisted", label: "Shortlisted", align: "right", mono: true },
+                    {
+                      key: "won",
+                      label: "Won",
+                      align: "right",
+                      mono: true,
+                      render: (v) => (
+                        <span style={{ color: colors.green, fontWeight: 600 }}>{v}</span>
+                      ),
+                    },
+                  ]}
+                  data={rfpData}
+                />
+                <div>
+                  <div style={{ fontSize: 11, color: colors.textDim, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 12 }}>
+                    RFP Conversion Funnel
+                  </div>
+                  {rfpData.map((r, i) => {
+                    const stages = [
+                      { label: "Invited", val: r.invited, color: colors.textMuted },
+                      { label: "Submitted", val: r.submitted, color: colors.blue },
+                      { label: "Shortlisted", val: r.shortlisted, color: colors.amber },
+                      { label: "Won", val: r.won, color: colors.green },
+                    ];
+                    return (
+                      <div key={i} style={{ marginBottom: 14 }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: colors.text }}>{r.bucket}</span>
+                        <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+                          {stages.map((s, j) => (
+                            <div
+                              key={j}
+                              style={{
+                                flex: s.val,
+                                height: 20,
+                                background: s.color,
+                                borderRadius: j === 0 ? "4px 0 0 4px" : j === 3 ? "0 4px 4px 0" : 0,
+                                opacity: 0.7,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: 10,
+                                fontWeight: 600,
+                                color: "#fff",
+                                minWidth: s.val > 0 ? 24 : 0,
+                              }}
+                            >
+                              {s.val > 0 && s.val}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div style={{ display: "flex", gap: 16, marginTop: 8 }}>
+                    {["Invited", "Submitted", "Shortlisted", "Won"].map((l, i) => (
+                      <div key={l} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        <div style={{ width: 8, height: 8, borderRadius: 2, background: [colors.textMuted, colors.blue, colors.amber, colors.green][i], opacity: 0.7 }} />
+                        <span style={{ fontSize: 10, color: colors.textDim }}>{l}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </Card>
+
+            {/* New ARR and Pipeline vs Plan */}
+            <Card title="NEW ARR vs PLAN" subtitle="By geo · new biz / cross-sell">
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16 }}>
+                {GEOS.map((geo) => {
+                  const plan = rand(8, 18) * 1e6;
+                  const actual = rand(3, 14) * 1e6;
+                  const attain = ((actual / plan) * 100).toFixed(0);
+                  return (
+                    <div key={geo} style={{ padding: 12, background: colors.surfaceAlt, borderRadius: 8 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>{geo}</div>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                        <span style={{ fontSize: 11, color: colors.textDim }}>Actual</span>
+                        <span style={{ fontSize: 13, fontFamily: monoFont, fontWeight: 600 }}>{fmt(actual)}</span>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+                        <span style={{ fontSize: 11, color: colors.textDim }}>Plan</span>
+                        <span style={{ fontSize: 13, fontFamily: monoFont, color: colors.textMuted }}>{fmt(plan)}</span>
+                      </div>
+                      <MiniBar value={actual} max={plan} color={actual / plan >= 0.5 ? colors.green : colors.red} height={8} showLabel />
+                      <div style={{ textAlign: "right", marginTop: 4 }}>
+                        <span style={{ fontSize: 18, fontWeight: 700, fontFamily: monoFont, color: actual / plan >= 0.5 ? colors.green : colors.red }}>
+                          {attain}%
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* ========== Pipeline Coverage ========== */}
+        {section === "Pipeline Coverage" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <Card title="QUALIFIED PIPE COVERAGE BY GEO" subtitle="Next 4 quarters · 3.5x threshold" accent>
+              <SimpleTable
+                columns={[
+                  { key: "geo", label: "Geo", bold: true },
+                  ...["q2", "q3", "q4", "q1Next"].map((q, i) => ({
+                    key: q,
+                    label: ["Q2 FY26", "Q3 FY26", "Q4 FY26", "Q1 FY27"][i],
+                    align: "center",
+                    render: (_, row) => {
+                      const d = row[q];
+                      const cov = d.pipe / d.target;
+                      return (
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+                          <CoverageCell coverage={cov} />
+                          <span style={{ fontSize: 10, color: colors.textDim }}>
+                            {fmt(d.pipe)} / {fmt(d.target)}
+                          </span>
+                        </div>
+                      );
+                    },
+                  })),
+                ]}
+                data={pipeCoverageData}
+              />
+              <div style={{ marginTop: 12, display: "flex", gap: 16, alignItems: "center" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <div style={{ width: 12, height: 12, borderRadius: 3, background: colors.greenBg, border: `1px solid ${colors.green}` }} />
+                  <span style={{ fontSize: 11, color: colors.textDim }}>≥ 3.5x (on track)</span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <div style={{ width: 12, height: 12, borderRadius: 3, background: colors.redBg, border: `1px solid ${colors.red}` }} />
+                  <span style={{ fontSize: 11, color: colors.textDim }}>&lt; 3.5x (at risk)</span>
+                </div>
+              </div>
+            </Card>
+
+            <Card title="PIPE COVERAGE BY GEO × PRODUCT" subtitle="SMS target progress highlighted" noPad>
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr>
+                      <th style={{ padding: "10px 14px", textAlign: "left", fontSize: 11, color: colors.textDim, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.05em", borderBottom: `1px solid ${colors.border}` }}>
+                        Geo
+                      </th>
+                      {PRODUCTS.map((p) => (
+                        <th
+                          key={p}
+                          style={{
+                            padding: "10px 14px",
+                            textAlign: "center",
+                            fontSize: 11,
+                            color: p === "SMS" ? colors.amber : colors.textDim,
+                            fontWeight: p === "SMS" ? 700 : 500,
+                            textTransform: "uppercase",
+                            letterSpacing: "0.05em",
+                            borderBottom: `1px solid ${colors.border}`,
+                            background: p === "SMS" ? colors.amberBg : "transparent",
+                          }}
+                        >
+                          {p}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {GEOS.map((geo, gi) => (
+                      <tr key={geo} style={{ borderBottom: gi < GEOS.length - 1 ? `1px solid ${colors.border}` : "none" }}>
+                        <td style={{ padding: "10px 14px", fontWeight: 600, fontSize: 13 }}>{geo}</td>
+                        {PRODUCTS.map((product) => {
+                          const d = productPipeData.find((x) => x.geo === geo && x.product === product);
+                          return (
+                            <td
+                              key={product}
+                              style={{
+                                padding: "10px 14px",
+                                textAlign: "center",
+                                background: product === "SMS" ? colors.amberBg : "transparent",
+                              }}
+                            >
+                              <CoverageCell coverage={d.coverage} />
+                              <div style={{ fontSize: 10, color: colors.textDim, marginTop: 2 }}>
+                                {fmt(d.pipe)}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {/* ========== Pipeline Hygiene ========== */}
+        {section === "Pipeline Hygiene" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              {/* Push/Pull */}
+              <Card title="PUSH / PULL ANALYSIS" subtitle="Deal movement · 6-month">
+                <div style={{ display: "flex", gap: 12, marginBottom: 16 }}>
+                  {["Pushed", "Pulled", "Net"].map((l, i) => (
+                    <div key={l} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <div style={{ width: 10, height: 3, borderRadius: 2, background: [colors.red, colors.green, colors.accent][i] }} />
+                      <span style={{ fontSize: 11, color: colors.textDim }}>{l}</span>
+                    </div>
+                  ))}
+                </div>
+                <SimpleTable
+                  compact
+                  columns={[
+                    { key: "month", label: "Month", bold: true },
+                    {
+                      key: "pushed",
+                      label: "Pushed",
+                      align: "right",
+                      mono: true,
+                      render: (v) => <span style={{ color: colors.red }}>{v}</span>,
+                    },
+                    {
+                      key: "pulled",
+                      label: "Pulled",
+                      align: "right",
+                      mono: true,
+                      render: (v) => <span style={{ color: colors.green }}>{v}</span>,
+                    },
+                    {
+                      key: "net",
+                      label: "Net",
+                      align: "right",
+                      mono: true,
+                      render: (v) => (
+                        <span style={{ color: v >= 0 ? colors.green : colors.red, fontWeight: 600 }}>
+                          {v >= 0 ? "+" : ""}
+                          {v}
+                        </span>
+                      ),
+                    },
+                  ]}
+                  data={pushPullData}
+                />
+              </Card>
+
+              {/* Stale Pipe */}
+              <Card title="STALE PIPELINE" subtitle="Aging by geo">
+                <SimpleTable
+                  compact
+                  columns={[
+                    { key: "geo", label: "Geo", bold: true },
+                    { key: "total", label: "Total Pipe", align: "right", mono: true, render: (v) => fmt(v) },
+                    {
+                      key: "stale30",
+                      label: "30+ Days",
+                      align: "right",
+                      mono: true,
+                      render: (v) => <span style={{ color: colors.amber }}>{fmt(v)}</span>,
+                    },
+                    {
+                      key: "stale60",
+                      label: "60+ Days",
+                      align: "right",
+                      mono: true,
+                      render: (v) => <span style={{ color: colors.red }}>{fmt(v)}</span>,
+                    },
+                    {
+                      key: "stale90",
+                      label: "90+ Days",
+                      align: "right",
+                      mono: true,
+                      render: (v) => (
+                        <span style={{ color: colors.red, fontWeight: 700, background: colors.redBg, padding: "2px 6px", borderRadius: 3 }}>
+                          {fmt(v)}
+                        </span>
+                      ),
+                    },
+                  ]}
+                  data={stalePipe}
+                />
+                <div style={{ marginTop: 12 }}>
+                  {stalePipe.map((s, i) => {
+                    const stalePct = ((s.stale30 + s.stale60 + s.stale90) / s.total) * 100;
+                    return (
+                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                        <span style={{ fontSize: 11, color: colors.textDim, width: 44 }}>{s.geo}</span>
+                        <MiniBar value={stalePct} max={100} color={stalePct > 50 ? colors.red : colors.amber} showLabel />
+                      </div>
+                    );
+                  })}
+                  <div style={{ fontSize: 10, color: colors.textDim, marginTop: 4 }}>% of pipeline that is stale (30+ days no activity)</div>
+                </div>
+              </Card>
+            </div>
+
+            {/* Win Rate + Loss Reasons */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <Card title="WIN RATE" subtitle="By geo">
+                <div style={{ display: "flex", alignItems: "center", gap: 24, marginBottom: 20 }}>
+                  <div style={{ position: "relative", width: 90, height: 90 }}>
+                    <svg width={90} height={90} viewBox="0 0 90 90">
+                      <circle cx={45} cy={45} r={38} fill="none" stroke={colors.surfaceAlt} strokeWidth={8} />
+                      <circle
+                        cx={45}
+                        cy={45}
+                        r={38}
+                        fill="none"
+                        stroke={colors.accent}
+                        strokeWidth={8}
+                        strokeDasharray={`${(winRateData.overall / 100) * 238.76} 238.76`}
+                        strokeLinecap="round"
+                        transform="rotate(-90 45 45)"
+                      />
+                    </svg>
+                    <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <span style={{ fontSize: 20, fontWeight: 700, fontFamily: monoFont }}>{winRateData.overall}%</span>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12, color: colors.textDim }}>Overall win rate across all geos and segments</div>
+                </div>
+                {winRateData.byGeo.map((g) => (
+                  <div key={g.geo} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, width: 50 }}>{g.geo}</span>
+                    <MiniBar value={g.rate} max={50} color={g.rate >= 25 ? colors.green : g.rate >= 20 ? colors.amber : colors.red} height={8} />
+                    <span style={{ fontSize: 12, fontFamily: monoFont, fontWeight: 600, color: colors.text, minWidth: 32 }}>{g.rate}%</span>
+                  </div>
+                ))}
+              </Card>
+
+              <Card title="LOSS REASONS" subtitle="Top 5 · qualified opps">
+                {lossReasons.map((l, i) => (
+                  <div key={i} style={{ marginBottom: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                      <span style={{ fontSize: 12, color: colors.text, fontWeight: 500 }}>{l.reason}</span>
+                      <span style={{ fontSize: 12, fontFamily: monoFont, fontWeight: 600, color: colors.textMuted }}>{l.pct}%</span>
+                    </div>
+                    <MiniBar
+                      value={l.pct}
+                      max={50}
+                      color={i === 0 ? colors.red : i === 1 ? colors.amber : colors.textDim}
+                      height={6}
+                    />
+                  </div>
+                ))}
+              </Card>
+            </div>
+          </div>
+        )}
+
+        {/* ========== Leading Indicators ========== */}
+        {section === "Leading Indicators" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            {/* Upgrades / Downgrades / Pilots */}
+            <Card title="UPGRADES, DOWNGRADES & PILOTS" subtitle="By enterprise tier · tiered logos">
+              <SimpleTable
+                columns={[
+                  { key: "tier", label: "Tier", bold: true },
+                  {
+                    key: "upgrades",
+                    label: "Upgrades",
+                    align: "center",
+                    mono: true,
+                    render: (v) => (
+                      <span style={{ color: colors.green, background: colors.greenBg, padding: "2px 10px", borderRadius: 4, fontWeight: 600 }}>
+                        ▲ {v}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: "downgrades",
+                    label: "Downgrades",
+                    align: "center",
+                    mono: true,
+                    render: (v) => (
+                      <span style={{ color: colors.red, background: colors.redBg, padding: "2px 10px", borderRadius: 4, fontWeight: 600 }}>
+                        ▼ {v}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: "net",
+                    label: "Net",
+                    align: "center",
+                    mono: true,
+                    render: (_, row) => {
+                      const net = row.upgrades - row.downgrades;
+                      return (
+                        <span style={{ color: net >= 0 ? colors.green : colors.red, fontWeight: 700, fontSize: 14 }}>
+                          {net >= 0 ? "+" : ""}{net}
+                        </span>
+                      );
+                    },
+                  },
+                  {
+                    key: "pilots",
+                    label: "Active Pilots",
+                    align: "center",
+                    mono: true,
+                    render: (v) => (
+                      <span style={{ color: colors.cyan, fontWeight: 600 }}>
+                        {v}
+                      </span>
+                    ),
+                  },
+                ]}
+                data={upgradeData}
+              />
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginTop: 16 }}>
+                {upgradeData.map((d) => (
+                  <div key={d.tier} style={{ padding: 12, background: colors.surfaceAlt, borderRadius: 8 }}>
+                    <div style={{ fontSize: 11, color: colors.textDim, marginBottom: 6 }}>{d.tier} Movement</div>
+                    <div style={{ display: "flex", gap: 4 }}>
+                      <div style={{ flex: d.upgrades, height: 18, background: colors.green, borderRadius: "4px 0 0 4px", opacity: 0.7 }} />
+                      <div style={{ flex: d.downgrades || 0.5, height: 18, background: colors.red, borderRadius: "0 4px 4px 0", opacity: 0.7 }} />
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
+                      <span style={{ fontSize: 10, color: colors.green }}>↑ {d.upgrades}</span>
+                      <span style={{ fontSize: 10, color: colors.red }}>↓ {d.downgrades}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+
+            {/* Other Leading Indicators Summary */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16 }}>
+              <Card title="MARKET PERCEPTION" subtitle="Signals">
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {[
+                    { label: "RFPs Invited ($2.5M+)", value: rfpData.reduce((s, r) => s + r.invited, 0), delta: 22, color: colors.accent },
+                    { label: "Analyst Mentions", value: rand(8, 18), delta: 15, color: colors.cyan },
+                    { label: "Enterprise References", value: rand(12, 30), delta: 10, color: colors.purple },
+                  ].map((m, i) => (
+                    <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: i < 2 ? `1px solid ${colors.border}` : "none" }}>
+                      <span style={{ fontSize: 12, color: colors.textMuted }}>{m.label}</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span style={{ fontSize: 16, fontWeight: 700, fontFamily: monoFont, color: m.color }}>{m.value}</span>
+                        <span style={{ fontSize: 10, color: colors.green }}>▲{m.delta}%</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+
+              <Card title="PILOT CONVERSION" subtitle="Active pilots → closed-won">
+                <div style={{ textAlign: "center", padding: "8px 0" }}>
+                  <div style={{ fontSize: 36, fontWeight: 700, fontFamily: monoFont, color: colors.green }}>
+                    {rand(35, 55)}%
+                  </div>
+                  <div style={{ fontSize: 11, color: colors.textDim, marginTop: 4 }}>Pilot-to-Close Rate</div>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-around", marginTop: 16, paddingTop: 12, borderTop: `1px solid ${colors.border}` }}>
+                  <div style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 18, fontWeight: 700, fontFamily: monoFont, color: colors.cyan }}>{rand(15, 30)}</div>
+                    <div style={{ fontSize: 10, color: colors.textDim }}>Active</div>
+                  </div>
+                  <div style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 18, fontWeight: 700, fontFamily: monoFont, color: colors.amber }}>{rand(5, 12)}</div>
+                    <div style={{ fontSize: 10, color: colors.textDim }}>At Risk</div>
+                  </div>
+                  <div style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 18, fontWeight: 700, fontFamily: monoFont, color: colors.green }}>{rand(8, 20)}</div>
+                    <div style={{ fontSize: 10, color: colors.textDim }}>Converted</div>
+                  </div>
+                </div>
+              </Card>
+
+              <Card title="EXPANSION SIGNALS" subtitle="Upsell & cross-sell indicators">
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {[
+                    { label: "Usage Spike Alerts", value: rand(15, 40), color: colors.amber },
+                    { label: "Product Adoption >80%", value: rand(20, 50), color: colors.green },
+                    { label: "Contract Renewals (90d)", value: rand(10, 25), color: colors.blue },
+                    { label: "Exec Sponsor Changes", value: rand(3, 10), color: colors.red },
+                  ].map((m, i) => (
+                    <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <StatusDot color={m.color} />
+                        <span style={{ fontSize: 12, color: colors.textMuted }}>{m.label}</span>
+                      </div>
+                      <span style={{ fontSize: 14, fontWeight: 700, fontFamily: monoFont, color: m.color }}>{m.value}</span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(React.createElement(Dashboard));
+  </script>
+</body>
+</html>
